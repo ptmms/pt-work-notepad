@@ -1,0 +1,18 @@
+{
+  "manifest_version": 3,
+  "name": "춘천성심병원 업무 메모장",
+  "short_name": "업무 메모장",
+  "version": "1.0.0",
+  "description": "진료 화면 옆에 띄워 두고 쓰는 물리치료팀 업무 메모장. 오늘 할 일, 치료 시간표, 인계, 문장 조립, 타이머, 건수 집계.",
+  "minimum_chrome_version": "116",
+  "icons": { "16": "icons/16.png", "32": "icons/32.png", "48": "icons/48.png", "128": "icons/128.png" },
+  "action": { "default_title": "업무 메모장 열기", "default_icon": { "16": "icons/16.png", "32": "icons/32.png" } },
+  "side_panel": { "default_path": "app.html" },
+  "background": { "service_worker": "sw.js", "type": "module" },
+  "permissions": ["storage", "unlimitedStorage", "sidePanel", "contextMenus", "activeTab", "alarms", "notifications"],
+  "optional_host_permissions": ["https://calendar.google.com/calendar/ical/*"],
+  "commands": { "_execute_action": { "suggested_key": { "default": "Alt+Shift+M" } } },
+  "content_security_policy": {
+    "extension_pages": "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data: blob:; connect-src data: https://calendar.google.com; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+  }
+}
