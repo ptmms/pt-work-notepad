@@ -1,10 +1,13 @@
 // 저장소: 메모는 하나당 키 하나(note:<id>)로 저장해 큰 메모가 많아도 저장이 가볍다
 const CLIENT = crypto.randomUUID();
-import { okDate, okTime, cleanDay, cleanRecurs, cleanPhrases, cleanTimers, cleanTypes } from './clean.js';
+import { okDate, okTime, cleanDay, cleanRecurs, cleanPhrases, cleanTimers, cleanTypes, cleanRoutines, cleanCal, cleanBusy } from './clean.js';
+export { REPEAT, cleanRoutines } from './clean.js';
+export { dueOn } from './work.js';
+import { cleanRec, cleanTags, cleanFiles, LEVELS, isSecret } from './recs.js';
 import { DEPTS } from './dept.js';
-import { inSpan, workDay } from './work.js';
+import { inSpan, workDay, dueOn, addDays } from './work.js';
 import { DEFAULT_EMOJI, MAX_FAV, emojisIn } from './emoji.js';
-export const db = { notes: new Map(), subjects: [], todos: [], routines: [], daily: '', prefs: {}, days: new Map(), recurs: [], phrases: [], timers: [], hdone: [] };
+export const db = { notes: new Map(), subjects: [], recs: new Map(), cal: {}, busy: {}, routines: [], daily: '', prefs: {}, days: new Map(), recurs: [], phrases: [], timers: [], hdone: [] };
 export const COLORS = ['#1F6F54', '#2E62C4', '#C8382E', '#7A44B8', '#B0690F', '#0E7C8C', '#B8336A', '#5B6470'];
 
 export const uid = () => crypto.randomUUID();
@@ -22,11 +25,13 @@ export const dayDiff = (s) => {
 
 // 저장소·백업 파일에서 읽은 값은 항상 형식을 검사한 뒤 사용한다
 const num = (v) => (Number.isFinite(v) ? v : Date.now());
+export const BOX = { '': '메모', ref: '참고자료', rule: '규정', form: '서식' }; // 지침서는 manual로 표시한다
 export function cleanNote(n) {
   if (!n || !ID.test(n.id)) return null;
   return {
     id: n.id, title: str(n.title, 200), subjectId: ID.test(n.subjectId) ? n.subjectId : '',
-    date: isDate(n.date) ? n.date : ymd(), created: num(n.created), updated: num(n.updated), pinned: n.pinned === true, manual: n.manual === true,
+    date: isDate(n.date) ? n.date : ymd(), created: num(n.created), updated: num(n.updated), pinned: n.pinned === true, manual: n.manual === true, box: Object.hasOwn(BOX, n.box || '') ? n.box || '' : '',
+    level: Object.hasOwn(LEVELS, n.level || '') ? n.level : 'norm', tags: cleanTags(n.tags), files: cleanFiles(n.files),
     html: typeof n.html === 'string' ? n.html : '', text: typeof n.text === 'string' ? n.text : '',
     marks: Array.isArray(n.marks) ? n.marks.filter((m) => m && typeof m.t === 'string' && typeof m.m === 'string' && Number.isInteger(m.i)) : []
   };
@@ -38,10 +43,12 @@ export function cleanSubjects(a) {
       .slice(0, 20).map((x) => ({ d: Number(x.d), s: x.s, e: x.e })), ...def(s)
   }));
 }
-export function cleanTodos(a) {
-  return (Array.isArray(a) ? a : []).filter((t) => t && ID.test(t.id) && str(t.text, 300).trim()).map((t) => ({
-    id: t.id, text: str(t.text, 300), subjectId: ID.test(t.subjectId) ? t.subjectId : '', due: isDate(t.due) ? t.due : '', done: t.done === true, created: num(t.created), doneOn: isDate(t.doneOn) ? t.doneOn : ''
-  }));
+/** 1.0의 할 일을 업무 기록으로 바꾼다. id를 그대로 써서 여러 번 해도 늘어나지 않는다. */
+export function todosToRecs(a, subjects = []) {
+  return (Array.isArray(a) ? a : []).filter((t) => t && str(t.text, 300).trim()).map((t) => {
+    const s = subjects.find((x) => x.id === t.subjectId);
+    return cleanRec({ id: t.id, type: 'work', title: t.text, due: t.due, st: t.done === true ? 'done' : 'plan', doneOn: t.doneOn, tags: s ? [s.name.replace(/\s/g, '')] : [], created: t.created, updated: t.created });
+  }).filter(Boolean);
 }
 /** 표시 이름: 1~5글자. 비었거나 겹치는 이름은 기본값으로 되돌린다. */
 export function cleanMarks(m) {
@@ -64,15 +71,6 @@ export const cleanPrefs = (p) => ({
   purge: [30, 90, 180, 365].includes(p?.purge) ? p.purge : 0, idle: [1, 5, 10, 30].includes(p?.idle) ? p.idle : 5, gcal: p?.gcal === true,
   dh: Math.min(900, Math.max(110, Number(p?.dh) || 220)), dw: Math.min(700, Math.max(290, Number(p?.dw) || 320))
 });
-export const REPEAT = { once: '한 번', day: '매일', week: '평일', end: '주말' };
-export function cleanRoutines(a) {
-  const today = ymd();
-  return (Array.isArray(a) ? a : []).filter((r) => r && ID.test(r.id) && str(r.text, 200).trim()).slice(0, 200).map((r) => ({
-    id: r.id, text: str(r.text, 200).trim(), rep: Object.hasOwn(REPEAT, r.rep) ? r.rep : 'day',
-    done: (Array.isArray(r.done) ? r.done : []).filter((d) => typeof d === 'string' && isDate(d)).sort().slice(-120), ...def(r)
-  })).filter((r) => r.rep !== 'once' || !r.done.length || r.done[0] >= today); // 끝낸 한 번짜리는 다음 날 정리
-}
-export const dueOn = (rep, d) => rep === 'day' || rep === 'once' || (rep === 'end') === (d.getDay() % 6 === 0);
 export function streak(r) {
   if (r.rep === 'once') return 0;
   const has = new Set(r.done), d = new Date(); let n = 0;
@@ -89,9 +87,15 @@ export async function load() {
   const all = await chrome.storage.local.get(null);
   for (const k in all) {
     if (k.startsWith('note:')) { const n = cleanNote(all[k]); if (n) db.notes.set(n.id, n); }
+    else if (k.startsWith('rec:')) { const r = cleanRec(all[k]); if (r) db.recs.set(r.id, r); }
   }
   db.subjects = cleanSubjects(all.subjects);
-  db.todos = cleanTodos(all.todos);
+  if (all.todos) {
+    const old = todosToRecs(all.todos, db.subjects).filter((r) => !db.recs.has(r.id)); old.forEach((r) => db.recs.set(r.id, r));
+    if (old.length) await set(Object.fromEntries(old.map((r) => [`rec:${r.id}`, { ...r, w: CLIENT }])));
+    await chrome.storage.local.remove('todos');
+  }
+  const from = addDays(ymd(), -120); db.cal = cleanCal(all.cal); db.busy = cleanBusy(all.busy, from);
   db.routines = cleanRoutines(all.routines);
   db.daily = str(all.daily?.text, 50000);
   db.prefs = cleanPrefs(all.prefs);
@@ -108,6 +112,12 @@ export function removeNote(id) {
   db.notes.delete(id);
   return chrome.storage.local.remove(`note:${id}`);
 }
+export function putRec(r) { db.recs.set(r.id, r); return set({ [`rec:${r.id}`]: { ...r, w: CLIENT } }); }
+export function removeRec(id) { db.recs.delete(id); return chrome.storage.local.remove(`rec:${id}`); }
+/** 화면 잠금을 켜야 볼 수 있는 기록은 잠금이 꺼져 있으면 어디에도 내보이지 않는다. */
+export const guardOn = { on: false };
+export const recs = (fn) => { const out = []; for (const r of db.recs.values()) if ((guardOn.on || !isSecret(r)) && (!fn || fn(r))) out.push(r); return out; };
+export const newRec = (o) => { const now = Date.now(); return cleanRec({ id: uid(), created: now, updated: now, ...o }); };
 export const cleanKeys = (a) => (Array.isArray(a) ? a : []).filter((x) => typeof x === 'string' && x.length < 500);
 /** 하루 시간표 저장. 비어 있으면 키를 지운다. */
 export function putDay(day, list) {
@@ -119,7 +129,7 @@ export const today = () => workDay(db.prefs.from, db.prefs.to);
 export const typesNow = () => (db.prefs.types.length ? db.prefs.types : DEPTS[db.prefs.dept || 'pt'].types);
 /** 부서를 바꾸면 새 부서의 기본값을 더하고, 이전 부서의 기본값 중 쓰지 않은 것만 정리한다. */
 export async function applyDept(id) {
-  const D = DEPTS[id], used = new Set([...[...db.notes.values()].map((n) => n.subjectId), ...db.todos.map((t) => t.subjectId)]);
+  const D = DEPTS[id], used = new Set([...[...db.notes.values()].map((n) => n.subjectId)]);
   const has = (list, k, v) => list.some((x) => x[k] === v);
   db.subjects = db.subjects.filter((s) => !s.def || s.def === id || used.has(s.id) || s.slots.length);
   D.cats.forEach(([k, name, c]) => { if (!has(db.subjects, 'name', name)) db.subjects.push({ id: `${id}-${k}`, name, color: COLORS[c], slots: [], def: id }); });
@@ -131,13 +141,12 @@ export async function applyDept(id) {
   await save('subjects', 'routines', 'phrases', 'prefs');
 }
 /** 오래된 메모 삭제. 고정한 메모와 매뉴얼은 남긴다. */
-export const oldNotes = (days) => (days ? [...db.notes.values()].filter((n) => !n.pinned && !n.manual && Date.now() - n.updated > days * 864e5) : []);
+export const oldNotes = (days) => (days ? [...db.notes.values()].filter((n) => !n.pinned && !n.manual && !n.box && Date.now() - n.updated > days * 864e5) : []);
 export async function purge() {
   const ids = oldNotes(db.prefs.purge).map((n) => n.id); if (!ids.length) return 0;
   await chrome.storage.local.remove(ids.map((id) => `note:${id}`)); ids.forEach((id) => db.notes.delete(id)); return ids.length;
 }
 export const saveSubjects = () => set({ subjects: db.subjects });
-export const saveTodos = () => set({ todos: db.todos });
 export const savePrefs = () => set({ prefs: db.prefs });
 
 // 사이드 패널과 전체 화면을 동시에 열어도 내용이 맞도록 변경을 전달한다
@@ -154,8 +163,12 @@ export function watch(cb) {
         const id = k.slice(5), n = v && cleanNote(v);
         if (n) db.notes.set(id, n); else if (!db.notes.delete(id)) continue;
         ids.push(id); touched = true;
-      } else if (k === 'subjects') { db.subjects = cleanSubjects(v); touched = true; }
-      else if (k === 'todos') { db.todos = cleanTodos(v); touched = true; }
+      } else if (k.startsWith('rec:')) {
+        if (v?.w === CLIENT) continue;
+        const id = k.slice(4), r = v && cleanRec(v); if (r) db.recs.set(id, r); else if (!db.recs.delete(id)) continue; ids.push(k); touched = true;
+      } else if (k === 'cal') { db.cal = cleanCal(v); touched = true; }
+      else if (k === 'busy') { db.busy = cleanBusy(v, ''); touched = true; }
+      else if (k === 'subjects') { db.subjects = cleanSubjects(v); touched = true; }
       else if (k === 'routines') { db.routines = cleanRoutines(v); touched = true; }
       else if (k === 'daily') { if (v?.w !== CLIENT) { db.daily = str(v?.text, 50000); touched = true; } }
       else if (k === 'prefs') { db.prefs = cleanPrefs(v); touched = true; }

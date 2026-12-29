@@ -13,3 +13,19 @@ export const cleanRecurs = (a) => arr(a).filter((r) => r && ID.test(r.id) && str
 export const cleanPhrases = (a) => arr(a).filter((p) => p && ID.test(p.id) && str(p.text, 500)).slice(0, 300).map((p) => ({ id: p.id, text: str(p.text, 500), ...(ID.test(p.def || '') ? { def: p.def } : {}) }));
 export const cleanTimers = (a) => arr(a).filter((t) => t && ID.test(t.id) && Number.isFinite(t.end) && Number.isFinite(t.min)).slice(0, 12).map((t) => ({ id: t.id, label: str(t.label, 40) || '타이머', min: t.min, end: t.end }));
 export const cleanTypes = (a) => [...new Set(arr(a).map((x) => str(x, 30)).filter(Boolean))].slice(0, 40);
+
+export const REPEAT = { once: '한 번', day: '매일', week: '평일', end: '주말' };
+const day0 = () => { const d = new Date(), p = (n) => String(n).padStart(2, '0'); return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`; };
+/** 매일 체크리스트. at은 업무 시각으로, 있으면 10분 전에 알린다. */
+export function cleanRoutines(a) {
+  const today = day0();
+  return arr(a).filter((r) => r && ID.test(r.id) && str(r.text, 200)).slice(0, 200).map((r) => ({
+    id: r.id, text: str(r.text, 200), rep: Object.hasOwn(REPEAT, r.rep || '') ? r.rep : 'day', at: okTime(r.at) ? r.at : '',
+    done: arr(r.done).filter(okDate).sort().slice(-120), ...(ID.test(r.def) ? { def: r.def } : {})
+  })).filter((r) => r.rep !== 'once' || !r.done.length || r.done[0] >= today); // 끝낸 한 번짜리는 다음 날 정리
+}
+export const DAYKIND = { off: '휴일', work: '휴일 근무' };
+/** 직접 표시한 휴일·휴일 근무 */
+export const cleanCal = (o) => Object.fromEntries(Object.entries(o && typeof o === 'object' ? o : {}).filter(([k, v]) => okDate(k) && v && Object.hasOwn(DAYKIND, v.k || '')).slice(-800).map(([k, v]) => [k, { k: v.k, t: str(v.t, 60) }]));
+/** 시간대별 혼잡도: 1 여유, 2 보통, 3 혼잡 */
+export const cleanBusy = (o, from) => Object.fromEntries(Object.entries(o && typeof o === 'object' ? o : {}).filter(([k, v]) => okDate(k) && k >= (from || '') && v && typeof v === 'object').map(([k, v]) => [k, Object.fromEntries(Object.entries(v).filter(([t, n]) => okTime(t) && [1, 2, 3].includes(n)))]));

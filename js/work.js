@@ -34,6 +34,22 @@ export function isNow(day, t, from, to, step, now = new Date()) {
   return d <= now && now - d < step * 60000;
 }
 
+/** 체크리스트 반복(한 번·매일·평일·주말)이 그날 해당하는지 */
+export const dueOn = (rep, d) => rep === 'day' || rep === 'once' || (rep === 'end') === (d.getDay() % 6 === 0);
+/** 다음에 알릴 시각. 업무 10분 전이고, 이미 끝냈거나 알린 날은 건너뛴다. */
+export const EARLY = 10;
+export function nextAlarm(r, told, now = new Date()) {
+  if (!r.at) return null;
+  for (let i = 0; i < 9; i++) {
+    const d = new Date(now.getFullYear(), now.getMonth(), now.getDate() + i), day = ymdOf(d);
+    if (!dueOn(r.rep, d) || r.done.includes(day) || told === `${day} ${r.at}` || (r.rep === 'once' && r.done.length)) continue;
+    const start = new Date(d); start.setHours(0, mins(r.at), 0, 0);
+    if (start <= now) continue;
+    return { day, start: start.getTime(), when: Math.max(start.getTime() - EARLY * 60000, now.getTime() + 500) };
+  }
+  return null;
+}
+
 /* 반복 업무 */
 export const RECUR = { week: '매주', month: '매월', year: '매년' };
 const last = (y, m) => new Date(y, m + 1, 0).getDate();
@@ -93,3 +109,10 @@ export function ageOn(birth, on) {
   return Y - y - (M < m || (M === m && D < d) ? 1 : 0);
 }
 export const BBS = ['앉은 자세에서 일어서기', '잡지 않고 서 있기', '등을 기대지 않고 앉아 있기', '선 자세에서 앉기', '의자에서 의자로 이동하기', '두 눈을 감고 서 있기', '두 발을 붙이고 서 있기', '선 자세에서 팔 뻗어 내밀기', '바닥의 물건 집어 올리기', '양쪽 어깨 너머로 뒤돌아보기', '제자리에서 360도 돌기', '발판 위에 발 번갈아 올리기', '한 발 앞에 다른 발 놓고 서 있기', '한 다리로 서 있기'];
+
+/** r이 a~b 사이에 돌아오는 날짜들 */
+export function occursIn(r, a, b) {
+  const out = [], base = parseDay(a);
+  for (let k = -1; k < 8; k++) { const d = ymdOf(occ(r, base, k)); if (d >= a && d <= b && d >= r.from) out.push(d); }
+  return out;
+}
